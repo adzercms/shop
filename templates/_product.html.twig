@@ -1,4 +1,5 @@
 {% embed '@Theme/_section.html.twig' with {heading: product.name, level: 1} %}
+    {% block eyebrow %}{% include '@Theme/_crumbs.html.twig' with {trail: trail} only %}{% endblock %}
     {% block content %}
         {% if product.photos is not empty %}
             <div class="photos">
@@ -23,7 +24,7 @@
                     {% endfor %}
                 </fieldset>
             {% endif %}
-            <div class="inline-change-form">
+            <div class="inline-action">
                 <label>{{ 'shop.field.quantity'|trans }}
                     <input type="number" name="quantity" value="1" min="1" max="{{ constant('AdzerCMS\\Shop\\Cart::LIMIT') }}" required>
                 </label>
