@@ -6,6 +6,7 @@ namespace AdzerCMS\Shop\Form;
 
 use AdzerCMS\Contracts\Refusal;
 use AdzerCMS\Core\Photo\Photos;
+use AdzerCMS\Core\Site\RecordLanguages;
 use AdzerCMS\Core\Ui\GuardedSave;
 use AdzerCMS\Core\Ui\Money;
 use AdzerCMS\Core\Ui\Order;
@@ -15,8 +16,12 @@ use AdzerCMS\Shop\Entity\Category;
 use AdzerCMS\Shop\Entity\Photo;
 use AdzerCMS\Shop\Entity\Product;
 use AdzerCMS\Shop\Entity\Variant;
+use AdzerCMS\Shop\OffersChanged;
+use AdzerCMS\Shop\Sale\Offer;
+use AdzerCMS\Shop\Sale\Offers;
 use AdzerCMS\Shop\Sale\Prices;
 use Doctrine\ORM\EntityManagerInterface;
+use Psr\EventDispatcher\EventDispatcherInterface;
 
 use function Symfony\Component\Translation\t;
 
@@ -33,8 +38,10 @@ final readonly class ProductEditor
         private EntityManagerInterface $em,
         private Photos $photos,
         private ProductSections $sections,
+        private RecordLanguages $languages,
         private GuardedSave $saves,
         private Prices $prices,
+        private EventDispatcherInterface $events,
     ) {
     }
 
@@ -96,8 +103,17 @@ final readonly class ProductEditor
 
     public function remove(Product $product): void
     {
-        $this->em->remove($product);
-        $this->em->flush();
+        $keys = self::keys($product);
+        $this->em->wrapInTransaction(function () use ($product, $keys): void {
+            $this->em->remove($product);
+            $this->events->dispatch(new OffersChanged($keys));
+        });
+    }
+
+    /** @return non-empty-list<string> */
+    private static function keys(Product $product): array
+    {
+        return [(string) $product->getId(), ...array_map(static fn (Offer $offer): string => $offer->key(), Offers::positions($product))];
     }
 
     /** @return array<string, array<string, Refusal>> */
@@ -107,6 +123,7 @@ final readonly class ProductEditor
         $rows = [];
         $broken = [];
         foreach ($form->variants as $index => $row) {
+            $broken += $this->languages->refusals(Variant::class, $row['translations'] ?? [], self::VARIANT.$index);
             $amount = self::amount($row['price']);
             if ('' === $row['name'] || mb_strlen($row['name']) > Variant::NAME || null === $amount) {
                 $broken[self::VARIANT.$index] = new Refusal(t('shop.refusal.variant', ['limit' => Variant::NAME]));
@@ -124,14 +141,16 @@ final readonly class ProductEditor
                 default => null,
             },
             self::PHOTOS => Photos::refusal($form->photos->added),
-        ]) + $broken] + $this->sections->check($form));
+        ]) + $broken + $this->languages->refusals(Product::class, $form->translations)] + $this->sections->check($form));
         if ([] !== $refusals || null === $form->category) {
             return $refusals;
         }
 
+        $former = null === $form->product->getId() ? [] : self::keys($form->product);
         $form->product->keep($form->photos->kept);
         $this->sections->save($form, $this->write($form, $form->category, $price, $rows));
         $this->prices->recount($form->product);
+        $this->events->dispatch(new OffersChanged(array_values(array_unique([...self::keys($form->product), ...$former]))));
 
         return [];
     }
@@ -149,7 +168,11 @@ final readonly class ProductEditor
         }
         $this->em->persist($product);
         $product->change($category, $form->name, '' === $form->description ? null : $form->description, $form->active);
+        $product->translate($form->translations);
         $variants = $product->vary($price, $rows);
+        foreach ($variants as $index => $variant) {
+            $variant->translate($form->variants[$index]['translations'] ?? []);
+        }
         foreach ($form->photos->added as $photo) {
             $product->show($this->photos->store($photo, Photo::PLACE, Photo::SIDE));
         }
