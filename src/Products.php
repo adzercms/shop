@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace AdzerCMS\Shop;
 
 use AdzerCMS\Core\Entity\User;
-use AdzerCMS\Core\Ui\Filter;
 use AdzerCMS\Core\Ui\Table;
 use AdzerCMS\Shop\Catalog\CatalogFilter;
 use AdzerCMS\Shop\Catalog\CatalogFilters;
@@ -40,10 +39,7 @@ final readonly class Products
             ->join('p.category', 'c')
             ->where($removed ? 'p.removed IS NOT NULL' : 'p.removed IS NULL');
 
-        $term = $table->term();
-        if ('' !== $term) {
-            $builder->andWhere(Filter::matching($builder, $term, ['p.name']));
-        }
+        $table->search($builder, 'p.name');
         $category = $table->value(self::CATEGORY);
         if ('' !== $category) {
             $builder->andWhere('c.id IN (:categories)')->setParameter('categories', $this->categories->branches([(int) $category]));
@@ -159,11 +155,14 @@ final readonly class Products
      */
     public function kept(string $record, string $moment, User $user, Table $table): array
     {
-        return $table->paginate(self::filled($this->shown()
+        $products = $this->shown()
             ->join($record, 'kept', 'WITH', 'kept.product = p AND kept.user = :user')
             ->setParameter('user', $user)
             ->orderBy('kept.'.$moment, 'DESC')
-            ->addOrderBy('p.id', 'DESC')));
+            ->addOrderBy('p.id', 'DESC');
+        $table->search($products, 'p.name');
+
+        return $table->paginate(self::filled($products));
     }
 
     /**
