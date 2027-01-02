@@ -3,6 +3,7 @@
 {% block title %}{{ 'shop.menu.products'|trans }}{% endblock %}
 
 {% set actions = fragment.actions %}
+{% set listed = fragment.context.table|default(null) %}
 
 {% block page %}
 {% include '@Shop/admin/_tabs.html.twig' with {active: tab} only %}
